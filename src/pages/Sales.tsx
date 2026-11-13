@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { todayKey } from "../lib/dates";
 import {
-  MONTHS, agg, daysIn, totalDue, kdate, lastOfMonth, money, parseKey, pct, runChecks, wd3, type DayMap,
+  MONTHS, agg, dateRange, daysIn, toKey, totalDue, kdate, lastOfMonth, money, parseKey, pct, runChecks, wd3, type DayMap,
 } from "../sales/model";
 import { loadAllDays } from "../sales/store";
 
 export default function Sales() {
+  const nav = useNavigate();
+  const [pastDate, setPastDate] = useState("");
   const [days, setDays] = useState<DayMap | null>(null);
   const [err, setErr] = useState("");
   const [month, setMonth] = useState(todayKey().slice(0, 7));
@@ -42,6 +44,8 @@ export default function Sales() {
   if (!days) return <div className="page"><p className="muted">Loading…</p></div>;
 
   const latestD = latest ? parseKey(latest) : null;
+  const today = todayKey();
+  const missing = dateRange(first, last).map(toKey).filter((k) => k <= today && !days[k]);
   const weeklyDue = latestD && latestD.getDay() === 0;
   const monthlyDue = latestD && latestD.getDate() === lastOfMonth(latestD.getFullYear(), latestD.getMonth()).getDate();
 
@@ -49,7 +53,16 @@ export default function Sales() {
     <div className="page">
       <h1>Sales register</h1>
       <p className="muted">Daily "SUMMARY ON" pages, checks and branded reports. Ksh.</p>
-      <Link to="/sales/day/new"><button>+ Record a day</button></Link>
+      <Link to="/sales/day/new"><button>+ Record today</button></Link>
+
+      <section className="card">
+        <h2>Record previous sales</h2>
+        <p className="muted">Pick the date from the calendar, then enter that day's figures and time.</p>
+        <div className="sale-row">
+          <input type="date" value={pastDate} max={todayKey()} onChange={(e) => setPastDate(e.target.value)} />
+          <button disabled={!pastDate} onClick={() => nav(`/sales/day/${pastDate}`)}>Open day</button>
+        </div>
+      </section>
 
       <section className="card">
         <div className="sale-row">
@@ -81,7 +94,7 @@ export default function Sales() {
         <div className="table-scroll">
           <table>
             <thead>
-              <tr><th>Date</th><th className="num">Sales</th><th className="num">Credit</th><th className="num">Net dep.</th><th>Checks</th></tr>
+              <tr><th>Date</th><th>Time</th><th className="num">Sales</th><th className="num">Credit</th><th className="num">Net dep.</th><th>Checks</th></tr>
             </thead>
             <tbody>
               {[...monthDays].reverse().map((d) => {
@@ -89,6 +102,7 @@ export default function Sales() {
                 return (
                   <tr key={d.date}>
                     <td><Link to={`/sales/day/${d.date}`}>{wd3(d.date)} {kdate(d.date)}</Link></td>
+                    <td className="muted">{d.time || "-"}</td>
                     <td className="num">{money(d.totalSales)}</td>
                     <td className="num credit">{money(d.credit)}</td>
                     <td className="num">{money(d.netDeposit)}</td>
@@ -96,10 +110,20 @@ export default function Sales() {
                   </tr>
                 );
               })}
-              {monthDays.length === 0 && <tr><td colSpan={5} className="muted">No days recorded this month.</td></tr>}
+              {monthDays.length === 0 && <tr><td colSpan={6} className="muted">No days recorded this month.</td></tr>}
             </tbody>
           </table>
         </div>
+        {missing.length > 0 && (
+          <>
+            <h3>Not recorded yet ({missing.length} {missing.length === 1 ? "day" : "days"})</h3>
+            <div className="staff-chip-row">
+              {missing.map((k) => (
+                <Link key={k} to={`/sales/day/${k}`} className="chip">{wd3(k)} {kdate(k).slice(0, 5)}</Link>
+              ))}
+            </div>
+          </>
+        )}
       </section>
 
       <section className="card">

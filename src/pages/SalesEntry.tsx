@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 import { todayKey } from "../lib/dates";
 import {
-  DEFAULT_PRICE, SECTIONS, SIZES, UNIT, kday, lastOfMonth, money, parseKey, runChecks, summaryLines, sum,
+  DEFAULT_PRICE, SECTIONS, SIZES, UNIT, addDays, kday, toKey, lastOfMonth, money, parseKey, runChecks, summaryLines, sum,
   type CreditEntry, type Section, type SalesDay,
 } from "../sales/model";
 import { getDay, loadAllDays, saveDay } from "../sales/store";
@@ -38,6 +38,7 @@ export default function SalesEntry() {
   const nav = useNavigate();
   const { profile } = useAuth();
   const [date, setDate] = useState(routeDate && routeDate !== "new" ? routeDate : todayKey());
+  const [time, setTime] = useState("");
   const [existing, setExisting] = useState<SalesDay | null>(null);
   const [loading, setLoading] = useState(false);
   const [lines, setLines] = useState<LineForm[]>(blankLines());
@@ -69,6 +70,8 @@ export default function SalesEntry() {
         setExisting(d);
         if (!d) {
           // New day: start from a clean form so nothing carries over from another date.
+          // Today defaults to the current time; a past day is left for you to fill in.
+          setTime(date === todayKey() ? new Date().toTimeString().slice(0, 5) : "");
           setLines(blankLines());
           setTotal("");
           setPaybill([""]);
@@ -83,6 +86,7 @@ export default function SalesEntry() {
           setAssumed("");
           return;
         }
+        setTime(d.time);
         const base = blankLines().filter((b) => !d.lines.some((l) => l.section === b.section && l.size === b.size));
         setLines([...d.lines.map((l) => ({ section: l.section, size: l.size, qty: String(l.qty), price: String(l.price), amount: String(l.amount) })), ...base]
           .sort((a, b) => SECTIONS.indexOf(a.section) - SECTIONS.indexOf(b.section)));
@@ -123,17 +127,23 @@ export default function SalesEntry() {
     const et = orElse(expTotal, sum(es.map((e) => e.amount)));
     const g = orElse(gross, c);
     return {
-      date, lines: ls, totalSales: T, paybill: pb, cashMpesa: c, credit: cr, creditors: crs, expenses: es, expensesTotal: et,
+      date, time, lines: ls, totalSales: T, paybill: pb, cashMpesa: c, credit: cr, creditors: crs, expenses: es, expensesTotal: et,
       grossDeposit: g, netDeposit: orElse(net, g - et), notes: notes.trim(),
       assumed: assumed.split("\n").map((s) => s.trim()).filter(Boolean),
     };
-  }, [date, lines, total, paybill, cash, credit, creditors, existing, exps, expTotal, gross, net, notes, assumed]);
+  }, [date, time, lines, total, paybill, cash, credit, creditors, existing, exps, expTotal, gross, net, notes, assumed]);
 
   const issues = runChecks(day);
   const d0 = parseKey(date);
   const isSunday = d0.getDay() === 0;
   const isMonthEnd = d0.getDate() === lastOfMonth(d0.getFullYear(), d0.getMonth()).getDate();
-  const canSave = day.lines.length > 0 && (!issues.length || ack) && (!existing || ack) && !saving;
+  const future = date > todayKey();
+  const canSave = !future && day.lines.length > 0 && (!issues.length || ack) && (!existing || ack) && !saving;
+
+  function goTo(k: string) {
+    setDate(k);
+    nav(`/sales/day/${k}`, { replace: true });
+  }
 
   function setLine(i: number, patch: Partial<LineForm>) {
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
@@ -180,11 +190,22 @@ export default function SalesEntry() {
       <p className="muted">Enter the figures exactly as written on the "SUMMARY ON" page. Leave a total blank to use the calculated value.</p>
 
       <section className="card">
-        <label>
-          Summary date
-          <input type="date" value={date} onChange={(e) => { setDate(e.target.value); nav(`/sales/day/${e.target.value}`, { replace: true }); }} />
-        </label>
-        <p className="muted">{kday(date)}</p>
+        <div className="date-time-row">
+          <label>
+            Date (pick any past day)
+            <input type="date" value={date} max={todayKey()} onChange={(e) => e.target.value && goTo(e.target.value)} />
+          </label>
+          <label>
+            Time
+            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+          </label>
+        </div>
+        <div className="sale-row">
+          <button className="link-btn" onClick={() => goTo(toKey(addDays(d0, -1)))}>&larr; Previous day</button>
+          <span className="muted" style={{ flex: 1, textAlign: "center" }}>{kday(date)}{time ? `, ${time}` : ""}</span>
+          {date < todayKey() && <button className="link-btn" onClick={() => goTo(toKey(addDays(d0, 1)))}>Next day &rarr;</button>}
+        </div>
+        {future && <p className="error-text">That date is in the future. Pick today or an earlier day.</p>}
         {loading && <p className="muted">Loading…</p>}
         {existing && !saved && (
           <p className="attention-inline">This day is already recorded. Saving will replace it (correction).</p>

@@ -164,3 +164,6 @@ button.secondary:hover:not(:disabled) { background: #8f6f15; }
 .kpi-credit { border-top-color: #c2410c; }
 .kpi-credit strong, td.credit { color: #c2410c; }
 th.num, td.num { text-align: right; }
+
+.date-time-row { display: grid; grid-template-columns: 1.4fr 1fr; gap: 10px; }
+a.chip { text-decoration: none; display: inline-block; }

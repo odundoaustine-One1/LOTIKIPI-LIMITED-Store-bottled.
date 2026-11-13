@@ -294,7 +294,7 @@ const kpiSet = (a: Agg, first: string, firstSub: string): [string, string, strin
 
 export async function dailyReport(days: DayMap, date: string) {
   const d = days[date];
-  const r = new Report(`Daily Sales Report - ${kday(date)}`, "Lotikipi Water Limited, Lodwar, Turkana", await loadLogo());
+  const r = new Report(`Daily Sales Report - ${kday(date)}${d.time ? `, ${d.time}` : ""}`, "Lotikipi Water Limited, Lodwar, Turkana", await loadLogo());
   r.compact = true;
   const flags = [...d.assumed, ...runChecks(d)];
   if (flags.length) r.confirmBox(flags);

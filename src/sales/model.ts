@@ -50,6 +50,7 @@ export interface CreditEntry {
 
 export interface SalesDay {
   date: string; // YYYY-MM-DD
+  time: string; // HH:MM the summary was taken, "" if not given
   lines: SaleLine[];
   totalSales: number;
   paybill: number[];
@@ -123,6 +124,7 @@ export function normalizeDay(raw: Record<string, unknown>): SalesDay {
   const exps = (Array.isArray(raw.expenses) ? raw.expenses : []) as Record<string, unknown>[];
   return {
     date: String(raw.date ?? ""),
+    time: typeof raw.time === "string" ? raw.time : "",
     lines: lines.map((l) => ({
       section: (l.section as Section) ?? "Refills",
       size: String(l.size ?? ""),
@@ -251,7 +253,7 @@ export function change(cur: number, prev: number | null | undefined): string {
 
 export function summaryLines(d: SalesDay): string[] {
   return [
-    `Total sales ${kdate(d.date)}: Ksh ${money(d.totalSales)} (Refills ${money(secTotal(d, "Refills"))} | Completes ${money(secTotal(d, "Completes"))} | Cartons ${money(secTotal(d, "Cartons"))})`,
+    `Total sales ${kdate(d.date)}${d.time ? ` ${d.time}` : ""}: Ksh ${money(d.totalSales)} (Refills ${money(secTotal(d, "Refills"))} | Completes ${money(secTotal(d, "Completes"))} | Cartons ${money(secTotal(d, "Cartons"))})`,
     `Payment: Paybill ${money(paybillTotal(d))} | Cash/M-PESA ${money(d.cashMpesa)} | Credit ${money(d.credit)} (${pct(d.credit, d.totalSales).toFixed(1)}%)`,
     `Expenses: Ksh ${money(d.expensesTotal)} (${d.expenses.map((e) => `${e.item} ${money(e.amount)}`).join(", ")})`,
     `Net deposit: Ksh ${money(d.netDeposit)} (Gross ${money(d.grossDeposit)} - Expenses ${money(d.expensesTotal)})`,
