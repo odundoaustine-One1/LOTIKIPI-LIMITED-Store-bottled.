@@ -3,13 +3,24 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 import { todayKey } from "../lib/dates";
 import {
-  DEFAULT_PRICE, SECTIONS, SIZES, UNIT, kday, lastOfMonth, money, parseKey, runChecks, summaryLines, sum,
-  type Section, type SalesDay,
+  DEFAULT_PRICE, SECTIONS, SIZES, UNIT, addDays, kday, toKey, lastOfMonth, money, parseKey, runChecks, summaryLines, sum,
+  type CreditEntry, type Section, type SalesDay,
 } from "../sales/model";
 import { getDay, loadAllDays, saveDay } from "../sales/store";
 
 interface LineForm { section: Section; size: string; qty: string; price: string; amount: string }
 interface ExpForm { item: string; amount: string }
+interface CreditForm { customer: string; amount: string }
+
+/** Keep payments already recorded when a day is corrected: match by customer name. */
+function carryPayments(rows: { customer: string; amount: number }[], prev: CreditEntry[]): CreditEntry[] {
+  const used = new Set<number>();
+  return rows.map((r) => {
+    const i = prev.findIndex((p, j) => !used.has(j) && p.customer.trim().toLowerCase() === r.customer.trim().toLowerCase());
+    if (i >= 0) used.add(i);
+    return { ...r, paid: i >= 0 ? prev[i].paid : [] };
+  });
+}
 
 const num = (s: string) => (s.trim() === "" ? NaN : Number(s.replace(/,/g, "")));
 const orElse = (s: string, fallback: number) => (Number.isNaN(num(s)) ? fallback : num(s));
@@ -27,6 +38,7 @@ export default function SalesEntry() {
   const nav = useNavigate();
   const { profile } = useAuth();
   const [date, setDate] = useState(routeDate && routeDate !== "new" ? routeDate : todayKey());
+  const [time, setTime] = useState("");
   const [existing, setExisting] = useState<SalesDay | null>(null);
   const [loading, setLoading] = useState(false);
   const [lines, setLines] = useState<LineForm[]>(blankLines());
@@ -34,6 +46,7 @@ export default function SalesEntry() {
   const [paybill, setPaybill] = useState<string[]>([""]);
   const [cash, setCash] = useState("");
   const [credit, setCredit] = useState("");
+  const [creditors, setCreditors] = useState<CreditForm[]>([]);
   const [exps, setExps] = useState<ExpForm[]>(DEFAULT_EXPENSES.map((item) => ({ item, amount: "" })));
   const [expTotal, setExpTotal] = useState("");
   const [gross, setGross] = useState("");
@@ -57,11 +70,14 @@ export default function SalesEntry() {
         setExisting(d);
         if (!d) {
           // New day: start from a clean form so nothing carries over from another date.
+          // Today defaults to the current time; a past day is left for you to fill in.
+          setTime(date === todayKey() ? new Date().toTimeString().slice(0, 5) : "");
           setLines(blankLines());
           setTotal("");
           setPaybill([""]);
           setCash("");
           setCredit("");
+          setCreditors([]);
           setExps(DEFAULT_EXPENSES.map((item) => ({ item, amount: "" })));
           setExpTotal("");
           setGross("");
@@ -70,6 +86,7 @@ export default function SalesEntry() {
           setAssumed("");
           return;
         }
+        setTime(d.time);
         const base = blankLines().filter((b) => !d.lines.some((l) => l.section === b.section && l.size === b.size));
         setLines([...d.lines.map((l) => ({ section: l.section, size: l.size, qty: String(l.qty), price: String(l.price), amount: String(l.amount) })), ...base]
           .sort((a, b) => SECTIONS.indexOf(a.section) - SECTIONS.indexOf(b.section)));
@@ -77,6 +94,7 @@ export default function SalesEntry() {
         setPaybill(d.paybill.length ? d.paybill.map(String) : [""]);
         setCash(String(d.cashMpesa));
         setCredit(String(d.credit));
+        setCreditors(d.creditors.map((c) => ({ customer: c.customer, amount: String(c.amount) })));
         setExps(d.expenses.map((e) => ({ item: e.item, amount: String(e.amount) })));
         setExpTotal(String(d.expensesTotal));
         setGross(String(d.grossDeposit));
@@ -100,22 +118,32 @@ export default function SalesEntry() {
     const es = exps.filter((e) => e.item.trim() && !Number.isNaN(num(e.amount))).map((e) => ({ item: e.item.trim(), amount: num(e.amount) }));
     const pb = paybill.map((p) => orElse(p, 0)).filter((x) => x);
     const T = orElse(total, sum(ls.map((l) => l.amount)));
-    const cr = orElse(credit, 0);
+    const crRows = creditors
+      .filter((c) => c.customer.trim() || !Number.isNaN(num(c.amount)))
+      .map((c) => ({ customer: c.customer.trim(), amount: orElse(c.amount, 0) }));
+    const cr = orElse(credit, sum(crRows.map((c) => c.amount)));
+    const crs = carryPayments(crRows, existing?.creditors ?? []);
     const c = orElse(cash, T - sum(pb) - cr);
     const et = orElse(expTotal, sum(es.map((e) => e.amount)));
     const g = orElse(gross, c);
     return {
-      date, lines: ls, totalSales: T, paybill: pb, cashMpesa: c, credit: cr, expenses: es, expensesTotal: et,
+      date, time, lines: ls, totalSales: T, paybill: pb, cashMpesa: c, credit: cr, creditors: crs, expenses: es, expensesTotal: et,
       grossDeposit: g, netDeposit: orElse(net, g - et), notes: notes.trim(),
       assumed: assumed.split("\n").map((s) => s.trim()).filter(Boolean),
     };
-  }, [date, lines, total, paybill, cash, credit, exps, expTotal, gross, net, notes, assumed]);
+  }, [date, time, lines, total, paybill, cash, credit, creditors, existing, exps, expTotal, gross, net, notes, assumed]);
 
   const issues = runChecks(day);
   const d0 = parseKey(date);
   const isSunday = d0.getDay() === 0;
   const isMonthEnd = d0.getDate() === lastOfMonth(d0.getFullYear(), d0.getMonth()).getDate();
-  const canSave = day.lines.length > 0 && (!issues.length || ack) && (!existing || ack) && !saving;
+  const future = date > todayKey();
+  const canSave = !future && day.lines.length > 0 && (!issues.length || ack) && (!existing || ack) && !saving;
+
+  function goTo(k: string) {
+    setDate(k);
+    nav(`/sales/day/${k}`, { replace: true });
+  }
 
   function setLine(i: number, patch: Partial<LineForm>) {
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
@@ -162,11 +190,22 @@ export default function SalesEntry() {
       <p className="muted">Enter the figures exactly as written on the "SUMMARY ON" page. Leave a total blank to use the calculated value.</p>
 
       <section className="card">
-        <label>
-          Summary date
-          <input type="date" value={date} onChange={(e) => { setDate(e.target.value); nav(`/sales/day/${e.target.value}`, { replace: true }); }} />
-        </label>
-        <p className="muted">{kday(date)}</p>
+        <div className="date-time-row">
+          <label>
+            Date (pick any past day)
+            <input type="date" value={date} max={todayKey()} onChange={(e) => e.target.value && goTo(e.target.value)} />
+          </label>
+          <label>
+            Time
+            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+          </label>
+        </div>
+        <div className="sale-row">
+          <button className="link-btn" onClick={() => goTo(toKey(addDays(d0, -1)))}>&larr; Previous day</button>
+          <span className="muted" style={{ flex: 1, textAlign: "center" }}>{kday(date)}{time ? `, ${time}` : ""}</span>
+          {date < todayKey() && <button className="link-btn" onClick={() => goTo(toKey(addDays(d0, 1)))}>Next day &rarr;</button>}
+        </div>
+        {future && <p className="error-text">That date is in the future. Pick today or an earlier day.</p>}
         {loading && <p className="muted">Loading…</p>}
         {existing && !saved && (
           <p className="attention-inline">This day is already recorded. Saving will replace it (correction).</p>
@@ -211,7 +250,16 @@ export default function SalesEntry() {
         ))}
         <button className="link-btn" onClick={() => setPaybill([...paybill, ""])}>+ Add another Paybill amount</button>
         <label>Cash/M-PESA<input inputMode="decimal" value={cash} placeholder={money(day.cashMpesa)} onChange={(e) => setCash(e.target.value)} /></label>
-        <label>Credit<input inputMode="decimal" value={credit} placeholder="0" onChange={(e) => setCredit(e.target.value)} /></label>
+        <label>Credit<input inputMode="decimal" value={credit} placeholder={money(day.credit)} onChange={(e) => setCredit(e.target.value)} /></label>
+        <label>Who took credit <span className="muted">(optional - shows on the Credit due list)</span></label>
+        {creditors.map((c, i) => (
+          <div className="sale-row" key={i}>
+            <input value={c.customer} placeholder="customer" onChange={(ev) => setCreditors(creditors.map((x, j) => (j === i ? { ...x, customer: ev.target.value } : x)))} />
+            <input inputMode="decimal" value={c.amount} placeholder="amount" onChange={(ev) => setCreditors(creditors.map((x, j) => (j === i ? { ...x, amount: ev.target.value } : x)))} />
+            <button className="link-btn" onClick={() => setCreditors(creditors.filter((_, j) => j !== i))}>&times;</button>
+          </div>
+        ))}
+        <button className="link-btn" onClick={() => setCreditors([...creditors, { customer: "", amount: "" }])}>+ Add credit customer</button>
       </section>
 
       <section className="card">
@@ -238,7 +286,7 @@ export default function SalesEntry() {
       <section className={`card ${issues.length || day.assumed.length ? "attention-card" : ""}`}>
         <h2>Checks</h2>
         {issues.length === 0 ? (
-          <p><span className="badge badge-ok">OK</span> All 5 checks passed.</p>
+          <p><span className="badge badge-ok">OK</span> All {day.creditors.length ? 6 : 5} checks passed.</p>
         ) : (
           <>
             <p><span className="badge badge-bad">Please confirm</span></p>
